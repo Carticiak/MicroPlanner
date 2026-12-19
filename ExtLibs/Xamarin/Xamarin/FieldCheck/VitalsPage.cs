@@ -132,6 +132,7 @@ namespace Xamarin.GCSViews.FieldCheck
         {
             base.OnAppearing();
             visible = true;
+            NativeDialogs.ScreenAppeared();
             builtForParamCount = -1;
 
             if (timerRunning)
@@ -161,6 +162,7 @@ namespace Xamarin.GCSViews.FieldCheck
         protected override void OnDisappearing()
         {
             visible = false;
+            NativeDialogs.ScreenDisappeared();
             base.OnDisappearing();
         }
 

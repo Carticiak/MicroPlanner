@@ -30,6 +30,24 @@ namespace Xamarin.GCSViews.FieldCheck
             public override string ToString() => Label;
         }
 
+        /// <summary>
+        /// Everything the screen needs from Mission Planner, read on a background thread so a stuck
+        /// connection can never freeze the screen.
+        /// </summary>
+        class Snapshot
+        {
+            public bool Connected;
+            public bool HasHeartbeat;
+            public string SysId = "";
+            public string Firmware = "";
+            public CurrentState Cs;
+            public (DateTime time, string message)[] Messages = new (DateTime, string)[0];
+            public int ParamCount;
+            public List<string> ParamNames; // only filled when the count changed
+            public string ParamText = "";
+            public bool BattMonitorOn;
+        }
+
         static readonly Color Bg = Theme.Bg;
         static readonly Color Panel = Theme.Panel;
         static readonly Color Good = Theme.Green;
@@ -70,6 +88,16 @@ namespace Xamarin.GCSViews.FieldCheck
         bool timerRunning;
         bool visible;
         bool connecting;
+        Snapshot snap = new Snapshot();
+        bool snapshotBusy;
+        List<string> paramNames = new List<string>();
+        int paramNamesCount = -1;
+        volatile bool connectRunning;   // Mission Planner's doConnect hasn't returned yet
+        DateTime connectRunningSince;
+        string connectingLabel = "";
+        string connectFailMessage;
+        bool cancelRequested;
+        static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(15);
         bool connectStyledConnected;
         DateTime preArmSince = DateTime.MinValue;
         DateTime connectedAt = DateTime.MinValue;
@@ -258,6 +286,7 @@ namespace Xamarin.GCSViews.FieldCheck
             {
             }
 
+            NativeDialogs.ScreenAppeared();
             card.Refresh();
             StartTimer();
             await RefreshPorts();
@@ -266,6 +295,7 @@ namespace Xamarin.GCSViews.FieldCheck
         protected override void OnDisappearing()
         {
             visible = false;
+            NativeDialogs.ScreenDisappeared();
             try
             {
                 if (Test.UsbDevices != null)
@@ -295,6 +325,8 @@ namespace Xamarin.GCSViews.FieldCheck
                     timerRunning = false;
                     return false;
                 }
+
+                RequestSnapshot();
 
                 try
                 {
@@ -363,16 +395,93 @@ namespace Xamarin.GCSViews.FieldCheck
             portPicker.SelectedItem = pick;
         }
 
-        static bool IsConnected()
+        bool IsConnected() => snap.Connected;
+
+        void RequestSnapshot()
         {
+            if (snapshotBusy)
+                return; // the last read is still stuck inside Mission Planner; keep showing what we have
+            snapshotBusy = true;
+            var known = paramNamesCount;
+            Task.Run(() => TakeSnapshot(known)).ContinueWith(t =>
+            {
+                Device.BeginInvokeOnMainThread(() =>
+                {
+                    snapshotBusy = false;
+                    if (t.Status != TaskStatus.RanToCompletion || t.Result == null)
+                        return;
+                    snap = t.Result;
+                    if (snap.ParamNames != null)
+                    {
+                        paramNames = snap.ParamNames;
+                        paramNamesCount = snap.ParamCount;
+                    }
+                    else if (!snap.Connected)
+                    {
+                        paramNames = new List<string>();
+                        paramNamesCount = -1;
+                    }
+                });
+            });
+        }
+
+        static Snapshot TakeSnapshot(int knownParamCount)
+        {
+            var s = new Snapshot();
             try
             {
-                return MainV2.comPort?.BaseStream != null && MainV2.comPort.BaseStream.IsOpen;
+                var port = MainV2.comPort;
+                s.Connected = port?.BaseStream != null && port.BaseStream.IsOpen;
+                if (!s.Connected)
+                    return s;
+
+                var mav = port.MAV;
+                s.Cs = mav.cs;
+                s.HasHeartbeat = mav.sysid != 0;
+                s.SysId = mav.sysid.ToString();
+                try { s.Firmware = mav.cs.firmware.ToString(); } catch { }
+                try { s.Messages = mav.cs.messages.ToArray(); } catch { }
+
+                var param = mav.param;
+                s.ParamCount = param.Count;
+                if (param.TotalReported > 0 && param.TotalReceived < param.TotalReported)
+                    s.ParamText = $" · params {param.TotalReceived}/{param.TotalReported}";
+                if (s.ParamCount != knownParamCount)
+                    s.ParamNames = param.Keys.ToList();
+                s.BattMonitorOn = param.ContainsKey("BATT_MONITOR") && (float)param["BATT_MONITOR"] != 0;
             }
-            catch
+            catch (Exception ex)
             {
-                return false;
+                Console.WriteLine("FieldCheck snapshot: " + ex.Message);
             }
+            return s;
+        }
+
+        static async Task<ICommsSerial> WithTimeout(Task<ICommsSerial> task, int ms)
+        {
+            var done = await Task.WhenAny(task, Task.Delay(ms));
+            return done == task ? task.Result : null;
+        }
+
+        /// <summary>
+        /// Stop a connect attempt that's waiting for an answer. Closing the port makes Mission Planner's connect give up.
+        /// </summary>
+        void CancelConnect(string message)
+        {
+            cancelRequested = true;
+            connectFailMessage = message;
+            NativeDialogs.QuietConnectErrors();
+            Task.Run(() =>
+            {
+                try
+                {
+                    MainV2.comPort.BaseStream?.Close();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("FieldCheck cancel: " + ex.Message);
+                }
+            });
         }
 
         async Task ConnectOrDisconnect()
@@ -386,8 +495,24 @@ namespace Xamarin.GCSViews.FieldCheck
                 return;
             }
 
+            if (connectRunning && !snap.HasHeartbeat)
+            {
+                CancelConnect("Connect cancelled.");
+                return;
+            }
+
             if (IsConnected())
             {
+                // still downloading parameters inside Mission Planner's connect: close the port so it stops now
+                if (connectRunning)
+                {
+                    NativeDialogs.QuietConnectErrors();
+                    var _ = Task.Run(() =>
+                    {
+                        try { MainV2.comPort.BaseStream?.Close(); } catch { }
+                    });
+                }
+
                 var mp = MainV2.instance;
                 mp.BeginInvoke((Action)(() =>
                 {
@@ -422,10 +547,10 @@ namespace Xamarin.GCSViews.FieldCheck
                 switch (entry.Kind)
                 {
                     case PortKind.Usb:
-                        stream = await Test.UsbDevices.GetUSB(entry.Device);
+                        stream = await WithTimeout(Test.UsbDevices.GetUSB(entry.Device), 6000);
                         break;
                     case PortKind.Bluetooth:
-                        stream = await Test.BlueToothDevice.GetBT(entry.Device);
+                        stream = await WithTimeout(Test.BlueToothDevice.GetBT(entry.Device), 10000);
                         break;
                     case PortKind.Udp:
                         // listen for the flight controller's broadcast; created already open so there's no port prompt
@@ -433,13 +558,14 @@ namespace Xamarin.GCSViews.FieldCheck
                         break;
                     case PortKind.Tcp:
                         // Host set up front so TcpSerial doesn't prompt for it
-                        stream = new TcpSerial { Host = entry.Host, Port = entry.Port.ToString() };
+                        // autoReconnect off: its retries block whoever asks whether the port is open
+                        stream = new TcpSerial { Host = entry.Host, Port = entry.Port.ToString(), autoReconnect = false };
                         break;
                 }
 
                 if (stream == null)
                 {
-                    await DisplayAlert("Couldn't open port", "Android didn't give access to " + entry.Label + ". Unplug and replug, and allow access if asked.", "OK");
+                    await DisplayAlert("Couldn't open port", entry.Label + " didn't respond. If it's USB, unplug and replug the flight controller and allow access if Android asks.", "OK");
                     return;
                 }
 
@@ -450,6 +576,11 @@ namespace Xamarin.GCSViews.FieldCheck
                 autoCheckSent = false;
                 connectedAt = DateTime.Now;
                 lastPreArmKey = "~";
+                connectRunning = true;
+                connectRunningSince = DateTime.Now;
+                connectingLabel = entry.Label;
+                connectFailMessage = null;
+                cancelRequested = false;
 
                 // Mission Planner's connect must run on its own UI thread. showui:false keeps its desktop dialogs out of the way.
                 mp.BeginInvoke((Action)(() =>
@@ -461,6 +592,10 @@ namespace Xamarin.GCSViews.FieldCheck
                     catch (Exception ex)
                     {
                         Console.WriteLine("FieldCheck connect: " + ex);
+                    }
+                    finally
+                    {
+                        connectRunning = false;
                     }
                 }));
             }
@@ -578,44 +713,48 @@ namespace Xamarin.GCSViews.FieldCheck
 
         void Tick()
         {
-            var connected = IsConnected();
+            var connected = snap.Connected;
+            var waiting = connectRunning && !snap.HasHeartbeat; // connect started, nothing has answered yet
 
-            connectButton.Text = connecting ? "Connecting…" : connected ? "Disconnect" : "Connect";
-            if (connected != connectStyledConnected)
+            // give up on a port that never answers
+            if (waiting && !cancelRequested && DateTime.Now - connectRunningSince > ConnectTimeout)
+                CancelConnect($"No flight controller answered on {connectingLabel}. Check it's plugged in and powered, or pick another port.");
+
+            connectButton.Text = connecting ? "Opening…" : waiting ? (cancelRequested ? "Stopping…" : "Cancel") : connected ? "Disconnect" : "Connect";
+            var red = connected || waiting;
+            if (red != connectStyledConnected)
             {
-                // red Disconnect while connected, Mission Planner green Connect otherwise
-                connectStyledConnected = connected;
-                if (connected)
+                // red Cancel/Disconnect while a link is up or being tried, Mission Planner green Connect otherwise
+                connectStyledConnected = red;
+                if (red)
                     Theme.Solid(connectButton, Bad, Color.White);
                 else
                     Theme.Primary(connectButton);
             }
-            portPicker.IsEnabled = !connected && !connecting;
-            recheckButton.IsEnabled = connected;
-            recheckButton.Opacity = connected ? 1 : 0.4;
+            portPicker.IsEnabled = !connected && !connecting && !waiting;
+            var linkUp = connected && snap.HasHeartbeat;
+            recheckButton.IsEnabled = linkUp;
+            recheckButton.Opacity = linkUp ? 1 : 0.4;
 
-            if (!connected)
+            if (waiting)
+            {
+                var secs = (int)(DateTime.Now - connectRunningSince).TotalSeconds;
+                linkLabel.Text = $"Connecting to {connectingLabel}… {secs}s";
+                SetArm(Muted, "Connecting…", cancelRequested ? "Stopping…" : $"Waiting for an answer from {connectingLabel}. Press Cancel to stop.");
+                return;
+            }
+
+            if (!connected || snap.Cs == null)
             {
                 UpdateDisconnectedState();
                 return;
             }
 
-            var cs = MainV2.comPort.MAV.cs;
-            var hasHeartbeat = MainV2.comPort.MAV.sysid != 0;
-
-            var paramText = "";
-            try
-            {
-                var param = MainV2.comPort.MAV.param;
-                if (param.TotalReported > 0 && param.TotalReceived < param.TotalReported)
-                    paramText = $" · params {param.TotalReceived}/{param.TotalReported}";
-            }
-            catch
-            {
-            }
+            var cs = snap.Cs;
+            var hasHeartbeat = snap.HasHeartbeat;
 
             linkLabel.Text = hasHeartbeat
-                ? $"Connected · {cs.firmware} · sysid {MainV2.comPort.MAV.sysid}{paramText}"
+                ? $"Connected · {snap.Firmware} · sysid {snap.SysId}{snap.ParamText}"
                 : "Waiting for heartbeat…";
 
             // ask the autopilot to re-send its PreArm failures once the link is up
@@ -638,15 +777,7 @@ namespace Xamarin.GCSViews.FieldCheck
 
         List<string> CurrentPreArmFailures(CurrentState cs)
         {
-            (DateTime time, string message)[] msgs;
-            try
-            {
-                msgs = cs.messages.ToArray();
-            }
-            catch
-            {
-                return new List<string>();
-            }
+            var msgs = snap.Messages;
 
             // ArduPilot repeats PreArm failures about every 30 s while disarmed; drop ones not seen for a while
             var cutoff = DateTime.Now.AddSeconds(-65);
@@ -704,19 +835,7 @@ namespace Xamarin.GCSViews.FieldCheck
                 armSubLabel.Text = sub;
         }
 
-        static List<string> VehicleParamNames()
-        {
-            try
-            {
-                var param = MainV2.comPort?.MAV?.param;
-                if (param != null && param.Count > 0)
-                    return param.Keys.ToList();
-            }
-            catch
-            {
-            }
-            return new List<string>();
-        }
+        List<string> VehicleParamNames() => paramNames;
 
         void UpdatePreArmList(List<string> preArm)
         {
@@ -769,15 +888,7 @@ namespace Xamarin.GCSViews.FieldCheck
 
         void UpdateMessages(CurrentState cs)
         {
-            (DateTime time, string message)[] msgs;
-            try
-            {
-                msgs = cs.messages.ToArray();
-            }
-            catch
-            {
-                return;
-            }
+            var msgs = snap.Messages;
 
             var recent = msgs.Reverse().Take(40).ToArray();
             var key = recent.Length + "|" + (recent.Length > 0 ? recent[0].time.Ticks + recent[0].message : "");
@@ -913,15 +1024,7 @@ namespace Xamarin.GCSViews.FieldCheck
             gpsLabel.Text = $"GPS: {fix} · {cs.satcount:0} sats · HDOP {cs.gpshdop:0.0}";
             gpsLabel.TextColor = cs.gpsstatus >= 3 ? TextMain : Warn;
 
-            bool monitorOn = false;
-            try
-            {
-                var param = MainV2.comPort.MAV.param;
-                monitorOn = param.ContainsKey("BATT_MONITOR") && (float)param["BATT_MONITOR"] != 0;
-            }
-            catch
-            {
-            }
+            bool monitorOn = snap.BattMonitorOn;
 
             if (!monitorOn)
             {
@@ -945,7 +1048,10 @@ namespace Xamarin.GCSViews.FieldCheck
                 linkLabel.Text = "Starting Mission Planner…";
             else
                 linkLabel.Text = "Still starting. Open Full MP in case it's waiting on a prompt.";
-            SetArm(Muted, "Not connected", "Plug in the flight controller, pick it above and press Connect.");
+            if (!string.IsNullOrEmpty(connectFailMessage))
+                SetArm(Warn, "Couldn't connect", connectFailMessage);
+            else
+                SetArm(Muted, "Not connected", "Plug in the flight controller, pick it above and press Connect.");
             powerHint.IsVisible = false;
 
             if (lastPreArmKey != "")

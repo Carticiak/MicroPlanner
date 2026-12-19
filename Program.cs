@@ -37,6 +37,13 @@ namespace MissionPlanner
 {
     public static class Program
     {
+        /// <summary>
+        /// When set and it returns a value, message boxes are shown by this instead of the desktop dialog.
+        /// MicroPlanner's phone screens hide the desktop view, so they show Mission Planner's messages natively.
+        /// Arguments: text, caption, MessageBoxButtons as int. Returns a DialogResult as int, or null to use the desktop dialog.
+        /// </summary>
+        public static Func<string, string, int, int?> MessageBoxOverride;
+
         private static readonly ILog log = LogManager.GetLogger(typeof(Program));
 
         public static DateTime starttime = DateTime.Now;
@@ -311,6 +318,10 @@ namespace MissionPlanner
 
             CustomMessageBox.ShowEvent += (text, caption, buttons, icon, yestext, notext) =>
             {
+                var native = MessageBoxOverride?.Invoke(text, caption, (int) buttons);
+                if (native.HasValue)
+                    return (CustomMessageBox.DialogResult) native.Value;
+
                 return (CustomMessageBox.DialogResult) (int) MsgBox.CustomMessageBox.Show(text, caption,
                     (MessageBoxButtons) (int) buttons, (MessageBoxIcon) (int) icon, yestext, notext);
             };

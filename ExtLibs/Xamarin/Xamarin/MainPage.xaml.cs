@@ -70,6 +70,9 @@ namespace Xamarin
             // MicroPlanner: start Mission Planner in the background, then open on Field Check
             try
             {
+                // Mission Planner's pop-ups appear as Android dialogs while a phone screen is showing
+                GCSViews.FieldCheck.NativeDialogs.Install();
+
                 winFormsPage = Detail as GCSViews.WinForms;
                 winFormsPage?.EnsureStarted();
                 fieldCheckPage = new GCSViews.FieldCheck.FieldCheckPage();
