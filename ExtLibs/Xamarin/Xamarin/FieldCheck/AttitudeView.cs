@@ -125,6 +125,13 @@ namespace Xamarin.GCSViews.FieldCheck
                 canvas.DrawLine(cx, cy + gap * 0.8f, cx + gap, cy, sym);
             }
 
+            // dim everything when there's no data, before drawing the label so it stays readable
+            if (!HasData)
+            {
+                using (var dim = new SKPaint { Color = new SKColor(0, 0, 0, 140), Style = SKPaintStyle.Fill })
+                    canvas.DrawRect(new SKRect(0, 0, w, h), dim);
+            }
+
             // numbers
             using (var bg = new SKPaint { Color = new SKColor(0, 0, 0, 150), Style = SKPaintStyle.Fill })
             using (var text = new SKPaint { Color = SKColors.White, TextSize = unit / 13f, IsAntialias = true, FakeBoldText = true })
@@ -145,11 +152,6 @@ namespace Xamarin.GCSViews.FieldCheck
                 }
             }
 
-            if (!HasData)
-            {
-                using (var dim = new SKPaint { Color = new SKColor(0, 0, 0, 140), Style = SKPaintStyle.Fill })
-                    canvas.DrawRect(new SKRect(0, 0, w, h - unit / 13f - unit * 0.04f), dim);
-            }
         }
     }
 }

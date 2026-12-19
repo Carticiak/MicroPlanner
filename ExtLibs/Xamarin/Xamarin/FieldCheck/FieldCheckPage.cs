@@ -30,14 +30,14 @@ namespace Xamarin.GCSViews.FieldCheck
             public override string ToString() => Label;
         }
 
-        static readonly Color Bg = Color.FromHex("#101418");
-        static readonly Color Panel = Color.FromHex("#1C232B");
-        static readonly Color Good = Color.FromHex("#2E7D32");
-        static readonly Color Bad = Color.FromHex("#C62828");
-        static readonly Color Warn = Color.FromHex("#EF8F00");
-        static readonly Color Muted = Color.FromHex("#607D8B");
-        static readonly Color TextMain = Color.FromHex("#ECEFF1");
-        static readonly Color TextDim = Color.FromHex("#90A4AE");
+        static readonly Color Bg = Theme.Bg;
+        static readonly Color Panel = Theme.Panel;
+        static readonly Color Good = Theme.Green;
+        static readonly Color Bad = Theme.Bad;
+        static readonly Color Warn = Theme.Warn;
+        static readonly Color Muted = Theme.Muted;
+        static readonly Color TextMain = Theme.Text;
+        static readonly Color TextDim = Theme.TextDim;
 
         const string LastPortKey = "microplanner_last_port";
 
@@ -49,6 +49,7 @@ namespace Xamarin.GCSViews.FieldCheck
         readonly Frame armFrame;
         readonly Label armLabel;
         readonly Label armSubLabel;
+        readonly Button recheckButton;
         readonly Label powerHint;
         readonly StackLayout preArmList;
         readonly StackLayout messageList;
@@ -69,12 +70,13 @@ namespace Xamarin.GCSViews.FieldCheck
         bool timerRunning;
         bool visible;
         bool connecting;
+        bool connectStyledConnected;
         DateTime preArmSince = DateTime.MinValue;
         DateTime connectedAt = DateTime.MinValue;
         bool autoCheckSent;
-        string lastPreArmKey = "";
+        string lastPreArmKey = "~";
         string lastMessageKey = "";
-        string lastHealthKey = "";
+        string lastHealthKey = "~";
         readonly DateTime createdAt = DateTime.Now;
 
         public FieldCheckPage()
@@ -96,12 +98,22 @@ namespace Xamarin.GCSViews.FieldCheck
             var refreshButton = SmallButton("⟳");
             refreshButton.Clicked += async (s, e) => await RefreshPorts();
 
-            connectButton = new Button { Text = "Connect", FontSize = 16, FontAttributes = FontAttributes.Bold, HeightRequest = 48, WidthRequest = 130, CornerRadius = 8, BackgroundColor = Good, TextColor = Color.White, VerticalOptions = LayoutOptions.Center };
+            connectButton = new Button { Text = "Connect", FontSize = 16, FontAttributes = FontAttributes.Bold, HeightRequest = 48, WidthRequest = 120, CornerRadius = 8, BackgroundColor = Good, TextColor = Color.White, VerticalOptions = LayoutOptions.Center };
+            Theme.Primary(connectButton);
             connectButton.Clicked += async (s, e) => await ConnectOrDisconnect();
 
             linkLabel = new Label { FontSize = 14, TextColor = TextDim, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
 
-            var paramsButton = new Button { Text = "Params", FontSize = 14, HeightRequest = 48, CornerRadius = 8, BackgroundColor = Color.FromHex("#1565C0"), TextColor = Color.White, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(12, 0) };
+            var rebootButton = new Button { Text = "Reboot", FontSize = 14, HeightRequest = 48, CornerRadius = 8, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(10, 0) };
+            Theme.Solid(rebootButton, Theme.Control, Theme.Text);
+            rebootButton.Clicked += async (s, e) => await RebootClicked();
+
+            var vitalsButton = new Button { Text = "Vitals", FontSize = 14, HeightRequest = 48, CornerRadius = 8, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(10, 0) };
+            Theme.Primary(vitalsButton);
+            vitalsButton.Clicked += (s, e) => MainPage.Instance?.ShowVitals();
+
+            var paramsButton = new Button { Text = "Params", FontSize = 14, HeightRequest = 48, CornerRadius = 8, BackgroundColor = Theme.Green, TextColor = Color.White, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(12, 0) };
+            Theme.Primary(paramsButton);
             paramsButton.Clicked += (s, e) => MainPage.Instance?.ShowParameters();
 
             var mpButton = new Button { Text = "Full MP", FontSize = 14, HeightRequest = 48, CornerRadius = 8, BackgroundColor = Panel, TextColor = TextMain, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(12, 0) };
@@ -115,18 +127,22 @@ namespace Xamarin.GCSViews.FieldCheck
             topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
             topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             topBar.Children.Add(menuButton, 0, 0);
             topBar.Children.Add(portPicker, 1, 0);
             topBar.Children.Add(refreshButton, 2, 0);
             topBar.Children.Add(connectButton, 3, 0);
-            topBar.Children.Add(linkLabel, 4, 0);
-            topBar.Children.Add(paramsButton, 5, 0);
-            topBar.Children.Add(mpButton, 6, 0);
+            topBar.Children.Add(rebootButton, 4, 0);
+            topBar.Children.Add(linkLabel, 5, 0);
+            topBar.Children.Add(vitalsButton, 6, 0);
+            topBar.Children.Add(paramsButton, 7, 0);
+            topBar.Children.Add(mpButton, 8, 0);
 
             // ---------- left column: arming + prearm + messages ----------
             armLabel = new Label { Text = "Not connected", FontSize = 24, FontAttributes = FontAttributes.Bold, TextColor = Color.White };
             armSubLabel = new Label { Text = "Plug in the flight controller, pick it above and press Connect.", FontSize = 14, TextColor = Color.FromHex("#E0E0E0") };
-            var recheck = new Button { Text = "Re-check", FontSize = 14, HeightRequest = 44, CornerRadius = 8, BackgroundColor = Color.FromHex("#33000000"), TextColor = Color.White, Padding = new Thickness(12, 0), VerticalOptions = LayoutOptions.Center };
+            var recheck = recheckButton = new Button { Text = "Re-check", FontSize = 14, HeightRequest = 44, CornerRadius = 8, BackgroundColor = Color.FromHex("#33000000"), TextColor = Color.White, Padding = new Thickness(12, 0), VerticalOptions = LayoutOptions.Center };
             recheck.Clicked += (s, e) => RunPreArmChecks(true);
 
             var armGrid = new Grid { ColumnSpacing = 8 };
@@ -140,7 +156,7 @@ namespace Xamarin.GCSViews.FieldCheck
             powerHint = new Label
             {
                 Text = "⚡ No flight battery detected. On USB power alone, servos, GPS, compass and airspeed may be unpowered and fail checks that pass on battery.",
-                FontSize = 14, TextColor = Color.Black, BackgroundColor = Color.FromHex("#FFC107"), Padding = new Thickness(10, 6), IsVisible = false
+                FontSize = 14, TextColor = Color.Black, BackgroundColor = Theme.Warn, Padding = new Thickness(10, 6), IsVisible = false
             };
 
             preArmList = new StackLayout { Spacing = 6 };
@@ -149,12 +165,12 @@ namespace Xamarin.GCSViews.FieldCheck
             var left = new StackLayout
             {
                 Spacing = 8,
-                Padding = new Thickness(8, 8, 4, 220),
+                Padding = new Thickness(4, 8, 8, 220),
                 Children =
                 {
                     armFrame,
                     powerHint,
-                    SectionHeader("Why it won't arm (tap for a suggestion)"),
+                    SectionHeader("Why it won't arm"),
                     preArmList,
                     SectionHeader("Messages"),
                     messageList
@@ -169,7 +185,7 @@ namespace Xamarin.GCSViews.FieldCheck
             var middle = new StackLayout
             {
                 Spacing = 6,
-                Padding = new Thickness(4, 8, 4, 220),
+                Padding = new Thickness(8, 8, 4, 220),
                 Children =
                 {
                     new Frame { Padding = 0, CornerRadius = 10, IsClippedToBounds = true, HasShadow = false, BackgroundColor = Color.Black, Content = attitude },
@@ -188,7 +204,7 @@ namespace Xamarin.GCSViews.FieldCheck
             var right = new StackLayout
             {
                 Spacing = 6,
-                Padding = new Thickness(4, 8, 8, 220),
+                Padding = new Thickness(4, 8, 4, 220),
                 Children =
                 {
                     SectionHeader("Sensors"),
@@ -201,12 +217,13 @@ namespace Xamarin.GCSViews.FieldCheck
             };
 
             var columns = new Grid { ColumnSpacing = 0 };
-            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.40, GridUnitType.Star) });
+            // attitude on the left, sensors in the middle, arming status and PreArm failures on the right
             columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.32, GridUnitType.Star) });
-            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.28, GridUnitType.Star) });
-            columns.Children.Add(new ScrollView { Content = left }, 0, 0);
-            columns.Children.Add(new ScrollView { Content = middle }, 1, 0);
-            columns.Children.Add(new ScrollView { Content = right }, 2, 0);
+            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.26, GridUnitType.Star) });
+            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.42, GridUnitType.Star) });
+            columns.Children.Add(new ScrollView { Content = middle }, 0, 0);
+            columns.Children.Add(new ScrollView { Content = right }, 1, 0);
+            columns.Children.Add(new ScrollView { Content = left }, 2, 0);
 
             card = new SuggestionCard();
 
@@ -458,6 +475,79 @@ namespace Xamarin.GCSViews.FieldCheck
             }
         }
 
+        async Task RebootClicked()
+        {
+            if (!IsConnected())
+            {
+                await DisplayAlert("Not connected", "Connect to the flight controller first.", "OK");
+                return;
+            }
+
+            if (await RebootFlightController(this))
+            {
+                linkLabel.Text = "Rebooting… reconnect in about 10 seconds";
+                SuggestionCard.Dismiss();
+                await Task.Delay(8000);
+                await RefreshPorts();
+            }
+        }
+
+        /// <summary>
+        /// Confirm, then reboot the flight controller and disconnect cleanly. Refuses while armed.
+        /// Returns true if the reboot was sent.
+        /// </summary>
+        public static async Task<bool> RebootFlightController(Page page, bool confirm = true)
+        {
+            bool armed = false;
+            try { armed = MainV2.comPort.MAV.cs.armed; } catch { }
+
+            if (armed)
+            {
+                await page.DisplayAlert("Plane is armed", "Disarm before rebooting the flight controller.", "OK");
+                return false;
+            }
+
+            var ok = !confirm || await page.DisplayAlert("Reboot flight controller?",
+                "The flight controller restarts and the connection drops. Reconnect after about 10 seconds.",
+                "Reboot", "Cancel");
+            if (!ok)
+                return false;
+
+            await Task.Run(() =>
+            {
+                try
+                {
+                    MainV2.comPort.doReboot(false, true);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Reboot: " + ex);
+                }
+            });
+
+            // the link is gone once the board restarts: close it so Connect works again
+            try
+            {
+                var mp = MainV2.instance;
+                mp?.BeginInvoke((Action)(() =>
+                {
+                    try
+                    {
+                        mp.doDisconnect(MainV2.comPort);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine("Disconnect after reboot: " + ex);
+                    }
+                }));
+            }
+            catch
+            {
+            }
+
+            return true;
+        }
+
         void RunPreArmChecks(bool userRequested)
         {
             if (!IsConnected())
@@ -491,8 +581,18 @@ namespace Xamarin.GCSViews.FieldCheck
             var connected = IsConnected();
 
             connectButton.Text = connecting ? "Connecting…" : connected ? "Disconnect" : "Connect";
-            connectButton.BackgroundColor = connected ? Bad : Good;
+            if (connected != connectStyledConnected)
+            {
+                // red Disconnect while connected, Mission Planner green Connect otherwise
+                connectStyledConnected = connected;
+                if (connected)
+                    Theme.Solid(connectButton, Bad, Color.White);
+                else
+                    Theme.Primary(connectButton);
+            }
             portPicker.IsEnabled = !connected && !connecting;
+            recheckButton.IsEnabled = connected;
+            recheckButton.Opacity = connected ? 1 : 0.4;
 
             if (!connected)
             {
@@ -604,9 +704,25 @@ namespace Xamarin.GCSViews.FieldCheck
                 armSubLabel.Text = sub;
         }
 
+        static List<string> VehicleParamNames()
+        {
+            try
+            {
+                var param = MainV2.comPort?.MAV?.param;
+                if (param != null && param.Count > 0)
+                    return param.Keys.ToList();
+            }
+            catch
+            {
+            }
+            return new List<string>();
+        }
+
         void UpdatePreArmList(List<string> preArm)
         {
-            var key = string.Join("\n", preArm);
+            var available = VehicleParamNames();
+            // include the parameter count so rows gain their suggestions once parameters finish loading
+            var key = available.Count + "\n" + string.Join("\n", preArm);
             if (key == lastPreArmKey)
                 return;
             lastPreArmKey = key;
@@ -622,23 +738,30 @@ namespace Xamarin.GCSViews.FieldCheck
             foreach (var msg in preArm)
             {
                 var suggestion = PreArmSuggestions.Suggest(msg);
+                // only offer a suggestion when there's a parameter on this plane that can be changed
+                var changeable = PreArmSuggestions.ChangeableParams(suggestion, available).Count > 0;
 
                 var text = new Label { Text = msg, FontSize = 17, TextColor = Color.White, FontAttributes = FontAttributes.Bold };
-                var hint = new Label { Text = (suggestion.IsKnown ? "💡 " : "") + suggestion.Title, FontSize = 13, TextColor = Color.FromHex("#FFCDD2") };
+                var content = new StackLayout { Spacing = 2, Children = { text } };
+                if (changeable)
+                    content.Children.Add(new Label { Text = "💡 " + suggestion.Title + " · tap for a suggestion", FontSize = 13, TextColor = Color.FromHex("#FFCDD2") });
 
                 var row = new Frame
                 {
-                    BackgroundColor = Color.FromHex("#4A1F1F"),
-                    BorderColor = Bad,
+                    BackgroundColor = Theme.BadRow,
+                    BorderColor = changeable ? Theme.GreenLight : Bad,
                     CornerRadius = 8,
                     Padding = new Thickness(10, 8),
                     HasShadow = false,
-                    Content = new StackLayout { Spacing = 2, Children = { text, hint } }
+                    Content = content
                 };
 
-                var tap = new TapGestureRecognizer();
-                tap.Tapped += (s, e) => SuggestionCard.Show(suggestion);
-                row.GestureRecognizers.Add(tap);
+                if (changeable)
+                {
+                    var tap = new TapGestureRecognizer();
+                    tap.Tapped += (s, e) => SuggestionCard.Show(suggestion);
+                    row.GestureRecognizers.Add(tap);
+                }
 
                 preArmList.Children.Add(row);
             }
@@ -676,7 +799,7 @@ namespace Xamarin.GCSViews.FieldCheck
                 {
                     Text = m.time.ToString("HH:mm:ss") + "  " + m.message,
                     FontSize = 14,
-                    TextColor = isPreArm ? Color.FromHex("#FF8A80") : TextMain
+                    TextColor = isPreArm ? Theme.BadText : TextMain
                 });
             }
         }
@@ -686,12 +809,12 @@ namespace Xamarin.GCSViews.FieldCheck
             var ekf = cs.ekfstatus;
             string ekfText = ekf < 0.5 ? "OK" : ekf < 0.8 ? "Warning" : "BAD";
             ekfLabel.Text = $"EKF: {ekfText}  (worst variance {ekf:0.00})\nvel {cs.ekfvelv:0.00} · pos {cs.ekfposhor:0.00} · hgt {cs.ekfposvert:0.00} · mag {cs.ekfcompv:0.00}";
-            ekfLabel.TextColor = ekf < 0.5 ? TextMain : ekf < 0.8 ? Warn : Color.FromHex("#FF5252");
+            ekfLabel.TextColor = ekf < 0.5 ? TextMain : ekf < 0.8 ? Warn : Theme.BadText;
 
             var vibe = Math.Max(cs.vibex, Math.Max(cs.vibey, cs.vibez));
             string vibeText = vibe < 30 ? "OK" : vibe < 60 ? "High" : "Too high";
             vibeLabel.Text = $"Vibration: {vibeText}  (x {cs.vibex:0} · y {cs.vibey:0} · z {cs.vibez:0} m/s²)";
-            vibeLabel.TextColor = vibe < 30 ? TextMain : vibe < 60 ? Warn : Color.FromHex("#FF5252");
+            vibeLabel.TextColor = vibe < 30 ? TextMain : vibe < 60 ? Warn : Theme.BadText;
         }
 
         static readonly (string name, Func<CurrentState.Mavlink_Sensors, bool> read)[] Sensors =
@@ -836,6 +959,7 @@ namespace Xamarin.GCSViews.FieldCheck
             {
                 lastHealthKey = "";
                 healthList.Children.Clear();
+                healthList.Children.Add(DimText("Connect to see sensor health."));
             }
 
             attitude.Update(0, 0, 0, false);
@@ -850,7 +974,7 @@ namespace Xamarin.GCSViews.FieldCheck
 
         static Button SmallButton(string text)
         {
-            return new Button { Text = text, FontSize = 20, WidthRequest = 48, HeightRequest = 48, Padding = 0, CornerRadius = 8, BackgroundColor = Color.FromHex("#2B3640"), TextColor = Color.White, VerticalOptions = LayoutOptions.Center };
+            return new Button { Text = text, FontSize = 20, WidthRequest = 48, HeightRequest = 48, Padding = 0, CornerRadius = 8, BackgroundColor = Theme.Control, TextColor = Color.White, VerticalOptions = LayoutOptions.Center };
         }
 
         static Label SectionHeader(string text)
