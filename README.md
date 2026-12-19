@@ -1,3 +1,14 @@
+# MicroPlanner
+
+A phone-first fork of Mission Planner for ArduPilot planes: connect at the field, see why the plane won't arm,
+check attitude, RC inputs and servo outputs, and fix parameters, all sized for a phone screen.
+
+**Install on Android:** open the [latest release](https://github.com/Carticiak/MicroPlanner/releases/tag/latest) on your phone and download
+**MicroPlanner.apk**. That's the right file for almost every Android phone and tablet made in the last several years.
+If it won't install on an older phone, use **MicroPlanner-universal.apk** instead.
+
+---
+
 # MissionPlanner
 
 ![Dot Net](https://github.com/ardupilot/missionplanner/actions/workflows/main.yml/badge.svg) ![Android](https://github.com/ardupilot/missionplanner/actions/workflows/android.yml/badge.svg) ![OSX/IOS](https://github.com/ardupilot/missionplanner/actions/workflows/mac.yml/badge.svg)
