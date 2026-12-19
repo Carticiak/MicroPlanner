@@ -967,30 +967,12 @@ namespace Xamarin.GCSViews.FieldCheck
 
         async Task OfferReboot()
         {
-            bool armed = false;
-            try { armed = MainV2.comPort.MAV.cs.armed; } catch { }
-
-            if (armed)
-            {
-                await DisplayAlert("Reboot required", "Some changes need a reboot, but the plane is armed. Disarm and reboot it before flying.", "OK");
-                return;
-            }
-
-            var reboot = await DisplayAlert("Reboot required", "Some changes only take effect after the flight controller reboots. Reboot it now? You'll need to reconnect afterwards.", "Reboot", "Later");
-            if (!reboot)
+            var later = !await DisplayAlert("Reboot required", "Some changes only take effect after the flight controller reboots.", "Reboot now", "Later");
+            if (later)
                 return;
 
-            await Task.Run(() =>
-            {
-                try
-                {
-                    MainV2.comPort.doReboot(false, true);
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine("ParamsPage reboot: " + ex);
-                }
-            });
+            if (await FieldCheckPage.RebootFlightController(this, confirm: false))
+                MainPage.Instance?.ShowFieldCheck();
         }
 
         // ================= helpers =================

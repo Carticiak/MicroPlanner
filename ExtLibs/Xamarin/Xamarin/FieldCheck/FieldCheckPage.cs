@@ -98,11 +98,19 @@ namespace Xamarin.GCSViews.FieldCheck
             var refreshButton = SmallButton("⟳");
             refreshButton.Clicked += async (s, e) => await RefreshPorts();
 
-            connectButton = new Button { Text = "Connect", FontSize = 16, FontAttributes = FontAttributes.Bold, HeightRequest = 48, WidthRequest = 130, CornerRadius = 8, BackgroundColor = Good, TextColor = Color.White, VerticalOptions = LayoutOptions.Center };
+            connectButton = new Button { Text = "Connect", FontSize = 16, FontAttributes = FontAttributes.Bold, HeightRequest = 48, WidthRequest = 120, CornerRadius = 8, BackgroundColor = Good, TextColor = Color.White, VerticalOptions = LayoutOptions.Center };
             Theme.Primary(connectButton);
             connectButton.Clicked += async (s, e) => await ConnectOrDisconnect();
 
             linkLabel = new Label { FontSize = 14, TextColor = TextDim, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
+
+            var rebootButton = new Button { Text = "Reboot", FontSize = 14, HeightRequest = 48, CornerRadius = 8, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(10, 0) };
+            Theme.Solid(rebootButton, Theme.Control, Theme.Text);
+            rebootButton.Clicked += async (s, e) => await RebootClicked();
+
+            var vitalsButton = new Button { Text = "Vitals", FontSize = 14, HeightRequest = 48, CornerRadius = 8, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(10, 0) };
+            Theme.Primary(vitalsButton);
+            vitalsButton.Clicked += (s, e) => MainPage.Instance?.ShowVitals();
 
             var paramsButton = new Button { Text = "Params", FontSize = 14, HeightRequest = 48, CornerRadius = 8, BackgroundColor = Theme.Green, TextColor = Color.White, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(12, 0) };
             Theme.Primary(paramsButton);
@@ -119,13 +127,17 @@ namespace Xamarin.GCSViews.FieldCheck
             topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
             topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             topBar.Children.Add(menuButton, 0, 0);
             topBar.Children.Add(portPicker, 1, 0);
             topBar.Children.Add(refreshButton, 2, 0);
             topBar.Children.Add(connectButton, 3, 0);
-            topBar.Children.Add(linkLabel, 4, 0);
-            topBar.Children.Add(paramsButton, 5, 0);
-            topBar.Children.Add(mpButton, 6, 0);
+            topBar.Children.Add(rebootButton, 4, 0);
+            topBar.Children.Add(linkLabel, 5, 0);
+            topBar.Children.Add(vitalsButton, 6, 0);
+            topBar.Children.Add(paramsButton, 7, 0);
+            topBar.Children.Add(mpButton, 8, 0);
 
             // ---------- left column: arming + prearm + messages ----------
             armLabel = new Label { Text = "Not connected", FontSize = 24, FontAttributes = FontAttributes.Bold, TextColor = Color.White };
@@ -461,6 +473,79 @@ namespace Xamarin.GCSViews.FieldCheck
                 connecting = false;
                 connectButton.IsEnabled = true;
             }
+        }
+
+        async Task RebootClicked()
+        {
+            if (!IsConnected())
+            {
+                await DisplayAlert("Not connected", "Connect to the flight controller first.", "OK");
+                return;
+            }
+
+            if (await RebootFlightController(this))
+            {
+                linkLabel.Text = "Rebooting… reconnect in about 10 seconds";
+                SuggestionCard.Dismiss();
+                await Task.Delay(8000);
+                await RefreshPorts();
+            }
+        }
+
+        /// <summary>
+        /// Confirm, then reboot the flight controller and disconnect cleanly. Refuses while armed.
+        /// Returns true if the reboot was sent.
+        /// </summary>
+        public static async Task<bool> RebootFlightController(Page page, bool confirm = true)
+        {
+            bool armed = false;
+            try { armed = MainV2.comPort.MAV.cs.armed; } catch { }
+
+            if (armed)
+            {
+                await page.DisplayAlert("Plane is armed", "Disarm before rebooting the flight controller.", "OK");
+                return false;
+            }
+
+            var ok = !confirm || await page.DisplayAlert("Reboot flight controller?",
+                "The flight controller restarts and the connection drops. Reconnect after about 10 seconds.",
+                "Reboot", "Cancel");
+            if (!ok)
+                return false;
+
+            await Task.Run(() =>
+            {
+                try
+                {
+                    MainV2.comPort.doReboot(false, true);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Reboot: " + ex);
+                }
+            });
+
+            // the link is gone once the board restarts: close it so Connect works again
+            try
+            {
+                var mp = MainV2.instance;
+                mp?.BeginInvoke((Action)(() =>
+                {
+                    try
+                    {
+                        mp.doDisconnect(MainV2.comPort);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine("Disconnect after reboot: " + ex);
+                    }
+                }));
+            }
+            catch
+            {
+            }
+
+            return true;
         }
 
         void RunPreArmChecks(bool userRequested)

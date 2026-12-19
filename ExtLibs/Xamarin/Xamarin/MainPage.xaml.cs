@@ -25,6 +25,7 @@ namespace Xamarin
         private GCSViews.WinForms winFormsPage;
         private GCSViews.FieldCheck.FieldCheckPage fieldCheckPage;
         private GCSViews.FieldCheck.ParamsPage paramsPage;
+        private GCSViews.FieldCheck.VitalsPage vitalsPage;
 
         protected override bool OnBackButtonPressed()
         {
@@ -160,6 +161,8 @@ namespace Xamarin
                 return fieldCheckPage ?? (fieldCheckPage = new GCSViews.FieldCheck.FieldCheckPage());
             if (type == typeof(GCSViews.FieldCheck.ParamsPage))
                 return paramsPage ?? (paramsPage = new GCSViews.FieldCheck.ParamsPage());
+            if (type == typeof(GCSViews.FieldCheck.VitalsPage))
+                return vitalsPage ?? (vitalsPage = new GCSViews.FieldCheck.VitalsPage());
             return (Page) Activator.CreateInstance(type);
         }
 
@@ -173,6 +176,15 @@ namespace Xamarin
                 var page = GetPage(typeof(GCSViews.WinForms));
                 page.Title = "Mission Planner (full)";
                 Detail = page;
+                IsPresented = false;
+            });
+        }
+
+        public void ShowVitals()
+        {
+            Device.BeginInvokeOnMainThread(() =>
+            {
+                Detail = GetPage(typeof(GCSViews.FieldCheck.VitalsPage));
                 IsPresented = false;
             });
         }
