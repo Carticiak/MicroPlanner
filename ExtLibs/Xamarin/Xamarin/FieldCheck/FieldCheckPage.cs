@@ -101,6 +101,9 @@ namespace Xamarin.GCSViews.FieldCheck
 
             linkLabel = new Label { FontSize = 14, TextColor = TextDim, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
 
+            var paramsButton = new Button { Text = "Params", FontSize = 14, HeightRequest = 48, CornerRadius = 8, BackgroundColor = Color.FromHex("#1565C0"), TextColor = Color.White, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(12, 0) };
+            paramsButton.Clicked += (s, e) => MainPage.Instance?.ShowParameters();
+
             var mpButton = new Button { Text = "Full MP", FontSize = 14, HeightRequest = 48, CornerRadius = 8, BackgroundColor = Panel, TextColor = TextMain, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(12, 0) };
             mpButton.Clicked += (s, e) => MainPage.Instance?.ShowMissionPlanner();
 
@@ -111,12 +114,14 @@ namespace Xamarin.GCSViews.FieldCheck
             topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
             topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             topBar.Children.Add(menuButton, 0, 0);
             topBar.Children.Add(portPicker, 1, 0);
             topBar.Children.Add(refreshButton, 2, 0);
             topBar.Children.Add(connectButton, 3, 0);
             topBar.Children.Add(linkLabel, 4, 0);
-            topBar.Children.Add(mpButton, 5, 0);
+            topBar.Children.Add(paramsButton, 5, 0);
+            topBar.Children.Add(mpButton, 6, 0);
 
             // ---------- left column: arming + prearm + messages ----------
             armLabel = new Label { Text = "Not connected", FontSize = 24, FontAttributes = FontAttributes.Bold, TextColor = Color.White };

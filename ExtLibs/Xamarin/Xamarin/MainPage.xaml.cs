@@ -24,6 +24,7 @@ namespace Xamarin
         // and Field Check keeps its state while the user visits other pages.
         private GCSViews.WinForms winFormsPage;
         private GCSViews.FieldCheck.FieldCheckPage fieldCheckPage;
+        private GCSViews.FieldCheck.ParamsPage paramsPage;
 
         protected override bool OnBackButtonPressed()
         {
@@ -72,6 +73,9 @@ namespace Xamarin
                 winFormsPage?.EnsureStarted();
                 fieldCheckPage = new GCSViews.FieldCheck.FieldCheckPage();
                 Detail = fieldCheckPage;
+
+                // tapping a parameter on the suggestion card opens it on the parameter page
+                GCSViews.FieldCheck.SuggestionCard.ParameterTapped += (s, name) => ShowParameters(name);
             }
             catch (Exception ex)
             {
@@ -154,6 +158,8 @@ namespace Xamarin
                 return winFormsPage ?? (winFormsPage = new GCSViews.WinForms());
             if (type == typeof(GCSViews.FieldCheck.FieldCheckPage))
                 return fieldCheckPage ?? (fieldCheckPage = new GCSViews.FieldCheck.FieldCheckPage());
+            if (type == typeof(GCSViews.FieldCheck.ParamsPage))
+                return paramsPage ?? (paramsPage = new GCSViews.FieldCheck.ParamsPage());
             return (Page) Activator.CreateInstance(type);
         }
 
@@ -168,6 +174,31 @@ namespace Xamarin
                 page.Title = "Mission Planner (full)";
                 Detail = page;
                 IsPresented = false;
+            });
+        }
+
+        public void ShowFieldCheck()
+        {
+            Device.BeginInvokeOnMainThread(() =>
+            {
+                Detail = GetPage(typeof(GCSViews.FieldCheck.FieldCheckPage));
+                IsPresented = false;
+            });
+        }
+
+        /// <summary>
+        /// Open the parameter page, optionally showing one parameter in the editor.
+        /// </summary>
+        public void ShowParameters(string name = null)
+        {
+            Device.BeginInvokeOnMainThread(() =>
+            {
+                var page = (GCSViews.FieldCheck.ParamsPage) GetPage(typeof(GCSViews.FieldCheck.ParamsPage));
+                if (Detail != page)
+                    Detail = page;
+                IsPresented = false;
+                if (!string.IsNullOrEmpty(name))
+                    page.ShowParameter(name);
             });
         }
 

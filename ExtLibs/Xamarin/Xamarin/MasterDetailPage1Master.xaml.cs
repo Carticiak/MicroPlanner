@@ -35,6 +35,7 @@ namespace Xamarin
                 MenuItems = new ObservableCollection<MasterDetailPage1MenuItem>(new[]
                 {
                     new MasterDetailPage1MenuItem { Id = 0, Title = "Field Check", TargetType = typeof(GCSViews.FieldCheck.FieldCheckPage) },
+                    new MasterDetailPage1MenuItem { Id = 7, Title = "Parameters", TargetType = typeof(GCSViews.FieldCheck.ParamsPage) },
                     //new MasterDetailPage1MenuItem { Id = 0, Title = "FlightData", TargetType = typeof(FlightData) },
                     new MasterDetailPage1MenuItem { Id = 1, Title = "Video", TargetType = typeof(Video)  },
                     //new MasterDetailPage1MenuItem { Id = 2, Title = "FlightPlanner", TargetType = typeof(MasterDetailPage1Detail)  },

@@ -55,7 +55,7 @@ namespace Xamarin.GCSViews.FieldCheck
             title = new Label { FontSize = 18, FontAttributes = FontAttributes.Bold, TextColor = Color.White, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
             message = new Label { FontSize = 14, FontAttributes = FontAttributes.Italic, TextColor = Color.FromHex("#FFB4A9") };
             advice = new Label { FontSize = 16, TextColor = Color.White };
-            paramsHeader = new Label { Text = "Related parameters (check these on the parameter page):", FontSize = 13, TextColor = Color.FromHex("#B0BEC5") };
+            paramsHeader = new Label { Text = "Related parameters (tap one to open it):", FontSize = 13, TextColor = Color.FromHex("#B0BEC5") };
             paramChips = new FlexLayout { Wrap = FlexWrap.Wrap, Direction = FlexDirection.Row, AlignItems = FlexAlignItems.Start };
 
             collapseButton = new Button { Text = "▾", FontSize = 18, WidthRequest = 48, HeightRequest = 44, Padding = 0, BackgroundColor = Color.Transparent, TextColor = Color.White };
