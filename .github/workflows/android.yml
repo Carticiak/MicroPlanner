@@ -1,113 +1,24 @@
 name: Android Build
-on: 
+# MicroPlanner: builds an installable APK on every push to master, pull request and manual run.
+# Pushes to master also publish it as the 'latest' release.
+on:
     workflow_dispatch:
     pull_request:
     push:
         branches:
             - master
-        tags:
-            - beta
+
+permissions:
+  contents: write   # lets the workflow publish the 'latest' release
 
 jobs:
-  buildAAB:
-    name: Build Release AAB
-    # Xamarin is not available in the Visual Studio 2026 runner image.
-    runs-on: windows-2022
-
-    steps:
-      - uses: actions/checkout@v2
-        with:
-          submodules: true
-          fetch-depth: 10
-          
-      - name: Install Android SDK Platform 33
-        run: |
-            gci
-            pwd
-            cd "C:\Program Files (x86)\Android\android-sdk\cmdline-tools"
-            gci
-            pwd
-            cd latest
-            cd bin            
-            .\sdkmanager.bat --list
-            .\sdkmanager.bat "platforms;android-33" "build-tools;31.0.0"
-
-
-          
-      - name: Cache multiple paths
-        uses: actions/cache@v4
-        with:
-          path: |
-            **/obj/**
-            !**.apk
-            !**.so
-            !**.aab
-            !**.dll
-            !jl
-          key: ${{ runner.os }}-buildAAB
-
-      - name: Build
-        shell: pwsh
-        run: |
-          $msbuildPath = Split-Path (& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\Current\Bin\amd64\MSBuild.exe | Select-Object -First 1) -Parent
-          $env:PATH = $msbuildPath + ';' + $env:PATH
-          nuget locals all -clear
-          $current = Get-Location
-          
-          $days = [int]((New-TimeSpan -Start 2020-01-01 -End (Get-Date)).totaldays * 100)
-          
-          $manifest = [xml](Get-Content -Path ExtLibs\Xamarin\Xamarin.Android\Properties\AndroidManifest.xml -Raw)
-
-          $manifest.SelectNodes("manifest") | % { $_.versionCode = ""+$days }
-          $manifest.SelectNodes("manifest") | % { $_.versionName = ""+$days }
-          
-          $manifest.Save($current.Path + "\ExtLibs\Xamarin\Xamarin.Android\Properties\AndroidManifest.xml")
-
-          choco install microsoft-openjdk --version=11.0.11.9
-
-          msbuild -v:m -restore -t:SignAndroidPackage -p:Configuration=Release "ExtLibs\Xamarin\Xamarin.Android\Xamarin.Android.csproj"
-          
-          del ExtLibs\Xamarin\Xamarin.Android\bin\Release\com.michaeloborne.MissionPlanner-Signed.aab
-          
-          mkdir whatsnew
-          git log --pretty=oneline --abbrev-commit -5 > whatsnew\whatsnew-en-US
-          git log --pretty=oneline --abbrev-commit -5 > whatsnew\whatsnew-en-GB
-
-      - name: Sign AAB
-        if: ${{ github.event_name == 'push' }}
-        id: sign
-        uses: r0adkll/sign-android-release@v1
-        with:
-          releaseDirectory: ExtLibs\Xamarin\Xamarin.Android\bin\Release
-          signingKeyBase64: ${{ secrets.SIGNING_KEY }}
-          alias: ${{ secrets.ALIAS }}
-          keyStorePassword: ${{ secrets.KEY_STORE_PASSWORD }}
-          keyPassword: ${{ secrets.KEY_PASSWORD }}
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: com.michaeloborne.MissionPlanner.aab.zip
-          path: ExtLibs\Xamarin\Xamarin.Android\bin\Release\*.aab
-
-      - name: Upload Android Release to Play Store
-        if: ${{ github.event_name == 'push' }}
-        uses: r0adkll/upload-google-play@v1.0.11
-        continue-on-error: true
-        with:
-          serviceAccountJsonPlainText: ${{ secrets.SERVICE_ACCOUNT_JSON }}
-          packageName: com.michaeloborne.MissionPlanner
-          releaseFiles: ExtLibs\Xamarin\Xamarin.Android\bin\Release\com.michaeloborne.MissionPlanner.aab
-          track: internal
-          whatsNewDirectory: whatsnew
-
-
   buildAPK:
     name: Build Release APK
     # Xamarin is not available in the Visual Studio 2026 runner image.
     runs-on: windows-2022
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
         with:
           submodules: true
           fetch-depth: 10
@@ -172,22 +83,26 @@ jobs:
           }
 
       - name: Sign APK
-        if: ${{ github.event_name == 'push' }}
-        id: sign2
-        uses: r0adkll/sign-android-release@v1
-        with:
-          releaseDirectory: ExtLibs\Xamarin\Xamarin.Android\bin\Release
-          signingKeyBase64: ${{ secrets.SIGNING_KEY }}
-          alias: ${{ secrets.ALIAS }}
-          keyStorePassword: ${{ secrets.KEY_STORE_PASSWORD }}
-          keyPassword: ${{ secrets.KEY_PASSWORD }}
-        env:
-          BUILD_TOOLS_VERSION: "31.0.0"
+        # Signs with the PUBLIC debug key committed at ci/microplanner-debug.jks (password "android").
+        # Fine for personal testing. To switch to a private key later, see ci/README.md.
+        shell: pwsh
+        run: |
+          # apksigner from build-tools 31 needs Java 11+; the runner image ships Java 17
+          if ($env:JAVA_HOME_17_X64) { $env:JAVA_HOME = $env:JAVA_HOME_17_X64; $env:PATH = "$env:JAVA_HOME\bin;" + $env:PATH }
+          $apksigner = "C:\Android\android-sdk\build-tools\31.0.0\apksigner.bat"
+          $apks = Get-ChildItem -include *.apk -exclude *-signed.apk -path ExtLibs\Xamarin\Xamarin.Android\bin\Release\ -Recurse
+          ForEach($i in $apks) {
+            $out = Join-Path $i.DirectoryName ($i.BaseName + "-signed.apk")
+            & $apksigner sign --ks ci\microplanner-debug.jks --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out $out $i.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $apksigner verify $out
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: com.michaeloborne.MissionPlanner.apk.zip
-          path: ExtLibs\Xamarin\Xamarin.Android\bin\Release/${{ github.event_name == 'push' && '*-signed.apk' || '*.apk' }}
+          name: MicroPlanner.apk.zip
+          path: ExtLibs\Xamarin\Xamarin.Android\bin\Release/**/*-signed.apk
           
       - uses: "marvinpinto/action-automatic-releases@v1.2.1"
         if: ${{ github.event_name == 'push' }}
@@ -195,7 +110,7 @@ jobs:
           repo_token: "${{ secrets.GITHUB_TOKEN }}"
           automatic_release_tag: "latest"
           prerelease: true
-          title: "Android Development Build"
+          title: "MicroPlanner Development Build"
           files: '**/*-signed.apk'
 
 
