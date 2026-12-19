@@ -91,7 +91,8 @@
     <AndroidSigningKeyPass>
     </AndroidSigningKeyPass>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
-    <AndroidSupportedAbis>armeabi-v7a;x86;x86_64;arm64-v8a</AndroidSupportedAbis>
+    <!-- MicroPlanner: ARM only. arm64-v8a is the main download; the universal APK (both) covers old 32-bit phones -->
+    <AndroidSupportedAbis>armeabi-v7a;arm64-v8a</AndroidSupportedAbis>
     <AndroidEnableMultiDex>true</AndroidEnableMultiDex>
     <AndroidEnableSGenConcurrent>false</AndroidEnableSGenConcurrent>
     <AndroidStoreUncompressedFileExtensions>

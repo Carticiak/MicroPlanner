@@ -99,10 +99,23 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
+      - name: Name APKs for download
+        # MicroPlanner.apk = 64-bit ARM, right for almost every phone; MicroPlanner-universal.apk = fallback for old 32-bit phones
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $rel = "ExtLibs\Xamarin\Xamarin.Android\bin\Release"
+          $arm64 = Get-ChildItem -Recurse -Path $rel -Filter "*-arm64-v8a-signed.apk" | Select-Object -First 1
+          $universal = Get-ChildItem -Recurse -Path $rel -Filter "*-signed.apk" | Where-Object { $_.Name -notmatch "-(arm64-v8a|armeabi-v7a|x86|x86_64)-signed\.apk$" } | Select-Object -First 1
+          if (-not $arm64) { Write-Error "arm64-v8a APK not found"; exit 1 }
+          Copy-Item $arm64.FullName dist\MicroPlanner.apk
+          if ($universal) { Copy-Item $universal.FullName dist\MicroPlanner-universal.apk }
+          Get-ChildItem dist
+
       - uses: actions/upload-artifact@v4
         with:
           name: MicroPlanner.apk.zip
-          path: ExtLibs\Xamarin\Xamarin.Android\bin\Release/**/*-signed.apk
+          path: dist/*.apk
           
       - uses: "marvinpinto/action-automatic-releases@v1.2.1"
         if: ${{ github.event_name == 'push' }}
@@ -111,7 +124,7 @@ jobs:
           automatic_release_tag: "latest"
           prerelease: true
           title: "MicroPlanner Development Build"
-          files: '**/*-signed.apk'
+          files: 'dist/*.apk'
 
 
 
