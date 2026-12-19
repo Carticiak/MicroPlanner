@@ -20,6 +20,12 @@ namespace Xamarin
         private static readonly ILog log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
         public static MainPage Instance;
 
+        // MicroPlanner keeps one instance of these pages: Mission Planner's WinForms view must not be rebuilt,
+        // and Field Check keeps its state while the user visits other pages.
+        private GCSViews.WinForms winFormsPage;
+        private GCSViews.FieldCheck.FieldCheckPage fieldCheckPage;
+        private GCSViews.FieldCheck.ParamsPage paramsPage;
+
         protected override bool OnBackButtonPressed()
         {
             var ret = base.OnBackButtonPressed();
@@ -59,6 +65,22 @@ namespace Xamarin
 
             MasterBehavior = MasterBehavior.Popover;
             IsPresented = false;
+
+            // MicroPlanner: start Mission Planner in the background, then open on Field Check
+            try
+            {
+                winFormsPage = Detail as GCSViews.WinForms;
+                winFormsPage?.EnsureStarted();
+                fieldCheckPage = new GCSViews.FieldCheck.FieldCheckPage();
+                Detail = fieldCheckPage;
+
+                // tapping a parameter on the suggestion card opens it on the parameter page
+                GCSViews.FieldCheck.SuggestionCard.ParameterTapped += (s, name) => ShowParameters(name);
+            }
+            catch (Exception ex)
+            {
+                log.Error("Field Check start failed, staying on the WinForms view", ex);
+            }
 
             try
             {
@@ -103,13 +125,13 @@ namespace Xamarin
             if (item == null)
                 return;
 
-            var page = (Page) Activator.CreateInstance(item.TargetType);
+            var page = GetPage(item.TargetType);
             page.Title = item.Title;
 
             try
             {
-                if (Detail is IDeactivate)
-                    ((IDeactivate) page).Deactivate();
+                if (Detail is IDeactivate && Detail != page)
+                    ((IDeactivate) Detail).Deactivate();
             }
             catch
             {
@@ -128,6 +150,56 @@ namespace Xamarin
             }
 
             //MasterPage.ListView.SelectedItem = null;
+        }
+
+        private Page GetPage(Type type)
+        {
+            if (type == typeof(GCSViews.WinForms))
+                return winFormsPage ?? (winFormsPage = new GCSViews.WinForms());
+            if (type == typeof(GCSViews.FieldCheck.FieldCheckPage))
+                return fieldCheckPage ?? (fieldCheckPage = new GCSViews.FieldCheck.FieldCheckPage());
+            if (type == typeof(GCSViews.FieldCheck.ParamsPage))
+                return paramsPage ?? (paramsPage = new GCSViews.FieldCheck.ParamsPage());
+            return (Page) Activator.CreateInstance(type);
+        }
+
+        /// <summary>
+        /// Switch to the full (scaled desktop) Mission Planner view.
+        /// </summary>
+        public void ShowMissionPlanner()
+        {
+            Device.BeginInvokeOnMainThread(() =>
+            {
+                var page = GetPage(typeof(GCSViews.WinForms));
+                page.Title = "Mission Planner (full)";
+                Detail = page;
+                IsPresented = false;
+            });
+        }
+
+        public void ShowFieldCheck()
+        {
+            Device.BeginInvokeOnMainThread(() =>
+            {
+                Detail = GetPage(typeof(GCSViews.FieldCheck.FieldCheckPage));
+                IsPresented = false;
+            });
+        }
+
+        /// <summary>
+        /// Open the parameter page, optionally showing one parameter in the editor.
+        /// </summary>
+        public void ShowParameters(string name = null)
+        {
+            Device.BeginInvokeOnMainThread(() =>
+            {
+                var page = (GCSViews.FieldCheck.ParamsPage) GetPage(typeof(GCSViews.FieldCheck.ParamsPage));
+                if (Detail != page)
+                    Detail = page;
+                IsPresented = false;
+                if (!string.IsNullOrEmpty(name))
+                    page.ShowParameter(name);
+            });
         }
 
         private void MenuItem_OnClicked(object sender, EventArgs e)

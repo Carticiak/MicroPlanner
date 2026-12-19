@@ -411,15 +411,29 @@ namespace Xamarin.GCSViews
         }
         
 
+        /// <summary>
+        /// Start Mission Planner's WinForms thread without showing this page.
+        /// MicroPlanner opens on the Field Check screen, which needs MainV2 running in the background.
+        /// </summary>
+        public void EnsureStarted()
+        {
+            if (start)
+                return;
+
+            StartThreads();
+
+            XplatUIMine.GetInstance().Keyboard = new Keyboard(Entry);
+            start = true;
+        }
+
+        /// <summary>
+        /// True once Mission Planner's main form is up and can accept connect/disconnect calls.
+        /// </summary>
+        public static bool MissionPlannerReady => MainV2.instance != null && MainV2.instance.IsHandleCreated;
+
         protected override void OnAppearing()
         {
-            if (!start)
-            {
-                StartThreads();
-
-                XplatUIMine.GetInstance().Keyboard = new Keyboard(Entry);
-                start = true;
-            }
+            EnsureStarted();
 
             SkCanvasView.InvalidateSurface();
 
@@ -1119,26 +1133,7 @@ namespace Xamarin.GCSViews
 
             }
 
-            // autoconnect
-            if (!e.board.ToLower().Contains("-bl") && !e.board.ToLower().Contains("-P2"))
-            {
-                try
-                {
-                    var ans = await DisplayAlert("Connect", "Connect to USB Device? " + e.board, "Yes", "No").ConfigureAwait(false);
-                    if (ans)
-                    {
-                        MainV2.comPort.BaseStream = portUsb;
-                        MainV2.instance.BeginInvoke((Action) delegate()
-                        {
-                            MainV2.instance.doConnect(MainV2.comPort, "preset", "0");
-                        });
-                    }
-                }
-                catch (Exception exception)
-                {
-                    Console.WriteLine(exception);
-                }
-            }
+            // MicroPlanner: no connect prompt. The board shows up in the port list and the user connects manually.
         }
 
         public void Deactivate()
