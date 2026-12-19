@@ -28,6 +28,7 @@ namespace Xamarin.GCSViews.FieldCheck
         }
 
         public string Name { get; set; }
+        public string Folder { get; set; } = "OTHER";
         public bool IsInteger { get; set; }
 
         double value;
@@ -69,6 +70,31 @@ namespace Xamarin.GCSViews.FieldCheck
     }
 
     /// <summary>
+    /// One folder row: a group of parameters sharing a prefix (ARMING, BATT, SERVO ...).
+    /// </summary>
+    public class FolderItem
+    {
+        public string Folder { get; set; }
+        public string Title { get; set; }
+        public int Count { get; set; }
+        public int PendingCount { get; set; }
+
+        public string CountText => PendingCount > 0 ? $"{Count} · {PendingCount} pending  ›" : $"{Count}  ›";
+        public Color CountColor => PendingCount > 0 ? Color.FromHex("#FFD54F") : Color.FromHex("#90A4AE");
+    }
+
+    class ParamRowSelector : DataTemplateSelector
+    {
+        public DataTemplate ParamTemplate { get; set; }
+        public DataTemplate FolderTemplate { get; set; }
+
+        protected override DataTemplate OnSelectTemplate(object item, BindableObject container)
+        {
+            return item is FolderItem ? FolderTemplate : ParamTemplate;
+        }
+    }
+
+    /// <summary>
     /// Phone-friendly parameter page: search as you type, filters, tap to edit with the right control
     /// (option list, bitmask checkboxes or number pad), changes staged until Write.
     /// </summary>
@@ -98,6 +124,9 @@ namespace Xamarin.GCSViews.FieldCheck
         readonly Dictionary<string, ParamItem> byName = new Dictionary<string, ParamItem>(StringComparer.OrdinalIgnoreCase);
         HashSet<string> favourites;
         Filter filter = Filter.All;
+        string currentFolder;
+        readonly Grid folderBar;
+        readonly Label folderTitle;
         int loadedCount = -1;
         string loadedSysid = "";
         ParamItem editing;
@@ -143,7 +172,13 @@ namespace Xamarin.GCSViews.FieldCheck
             {
                 var b = new Button { Text = text, FontSize = 14, HeightRequest = 40, CornerRadius = 20, Padding = new Thickness(14, 0), TextColor = Color.White, TextTransform = TextTransform.None };
                 var captured = f;
-                b.Clicked += (s, e) => { filter = captured; ApplyFilter(); };
+                b.Clicked += (s, e) =>
+                {
+                    if (captured == Filter.All && filter == Filter.All)
+                        currentFolder = null; // tapping All again goes back to the folder list
+                    filter = captured;
+                    ApplyFilter();
+                };
                 filterButtons[f] = b;
                 filters.Children.Add(b);
             }
@@ -152,13 +187,18 @@ namespace Xamarin.GCSViews.FieldCheck
             list = new CollectionView
             {
                 SelectionMode = SelectionMode.Single,
-                ItemTemplate = new DataTemplate(BuildRow),
+                ItemTemplate = new ParamRowSelector { ParamTemplate = new DataTemplate(BuildRow), FolderTemplate = new DataTemplate(BuildFolderRow) },
                 BackgroundColor = Bg
             };
             list.SelectionChanged += (s, e) =>
             {
-                var item = e.CurrentSelection?.FirstOrDefault() as ParamItem;
-                if (item != null)
+                var selected = e.CurrentSelection?.FirstOrDefault();
+                if (selected is FolderItem folder)
+                {
+                    list.SelectedItem = null;
+                    OpenFolder(folder.Folder);
+                }
+                else if (selected is ParamItem item)
                 {
                     OpenEditor(item);
                     list.SelectedItem = null;
@@ -169,13 +209,24 @@ namespace Xamarin.GCSViews.FieldCheck
 
             card = new SuggestionCard();
 
+            var upButton = new Button { Text = "‹ Folders", FontSize = 14, HeightRequest = 40, CornerRadius = 8, Padding = new Thickness(10, 0), BackgroundColor = Color.FromHex("#2B3640"), TextColor = Color.White, TextTransform = TextTransform.None, VerticalOptions = LayoutOptions.Center };
+            upButton.Clicked += (s, e) => { currentFolder = null; ApplyFilter(); };
+            folderTitle = new Label { FontSize = 16, FontAttributes = FontAttributes.Bold, TextColor = TextMain, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
+            folderBar = new Grid { Padding = new Thickness(8, 4), ColumnSpacing = 8, IsVisible = false };
+            folderBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            folderBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+            folderBar.Children.Add(upButton, 0, 0);
+            folderBar.Children.Add(folderTitle, 1, 0);
+
             var listColumn = new Grid { RowSpacing = 0 };
+            listColumn.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             listColumn.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             listColumn.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
             listColumn.Children.Add(filters, 0, 0);
-            listColumn.Children.Add(list, 0, 1);
-            listColumn.Children.Add(emptyLabel, 0, 1);
-            listColumn.Children.Add(card, 0, 1); // floats over the list, never over the editor
+            listColumn.Children.Add(folderBar, 0, 1);
+            listColumn.Children.Add(list, 0, 2);
+            listColumn.Children.Add(emptyLabel, 0, 2);
+            listColumn.Children.Add(card, 0, 2); // floats over the list, never over the editor
 
             editorHost = new ContentView { BackgroundColor = Panel, Padding = new Thickness(12, 8) };
             ShowEditorPlaceholder();
@@ -194,6 +245,28 @@ namespace Xamarin.GCSViews.FieldCheck
             Content = root;
 
             UpdateFilterButtons();
+        }
+
+        View BuildFolderRow()
+        {
+            var key = new Label { FontSize = 17, FontAttributes = FontAttributes.Bold, TextColor = TextMain };
+            key.SetBinding(Label.TextProperty, nameof(FolderItem.Folder));
+
+            var title = new Label { FontSize = 14, TextColor = TextDim, LineBreakMode = LineBreakMode.TailTruncation };
+            title.SetBinding(Label.TextProperty, nameof(FolderItem.Title));
+
+            var count = new Label { FontSize = 15, HorizontalTextAlignment = TextAlignment.End, VerticalOptions = LayoutOptions.Center };
+            count.SetBinding(Label.TextProperty, nameof(FolderItem.CountText));
+            count.SetBinding(Label.TextColorProperty, nameof(FolderItem.CountColor));
+
+            var grid = new Grid { Padding = new Thickness(12, 10), ColumnSpacing = 8, MinimumHeightRequest = 56 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.Children.Add(new StackLayout { Spacing = 0, Children = { key, title } }, 0, 0);
+            grid.Children.Add(count, 1, 0);
+
+            var line = new BoxView { HeightRequest = 1, Color = Color.FromHex("#263238") };
+            return new StackLayout { Spacing = 0, Children = { grid, line } };
         }
 
         View BuildRow()
@@ -345,7 +418,9 @@ namespace Xamarin.GCSViews.FieldCheck
                 snapshot = new MAVLink.MAVLinkParam[0];
             }
 
-            foreach (var p in snapshot.OrderBy(a => a.Name, StringComparer.Ordinal))
+            var folderOf = ParamFolders.Assign(snapshot.Where(a => !string.IsNullOrEmpty(a.Name)).Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase));
+
+            foreach (var p in snapshot.OrderBy(a => a.Name, ParamFolders.NaturalComparer.Instance))
             {
                 if (string.IsNullOrEmpty(p.Name) || byName.ContainsKey(p.Name))
                     continue;
@@ -355,7 +430,8 @@ namespace Xamarin.GCSViews.FieldCheck
                     Name = p.Name,
                     IsInteger = p.Type != MAVLink.MAV_PARAM_TYPE.REAL32 && p.Type != MAVLink.MAV_PARAM_TYPE.REAL64,
                     Value = p.Value,
-                    Favourite = favourites.Contains(p.Name)
+                    Favourite = favourites.Contains(p.Name),
+                    Folder = folderOf.TryGetValue(p.Name, out var fo) ? fo : "OTHER"
                 };
                 if (pendingBefore.TryGetValue(p.Name, out var pend))
                     item.Pending = pend;
@@ -472,6 +548,45 @@ namespace Xamarin.GCSViews.FieldCheck
                     i.DisplayName.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0));
             }
 
+            var browsing = filter == Filter.All && terms.Length == 0;
+
+            if (browsing && currentFolder == null)
+            {
+                // folder list
+                var folders = items
+                    .GroupBy(i => i.Folder)
+                    .Select(g => new FolderItem
+                    {
+                        Folder = g.Key,
+                        Title = g.Key == "OTHER" ? "Everything else" : ParamFolders.TitleOf(g.Key),
+                        Count = g.Count(),
+                        PendingCount = g.Count(i => i.Pending.HasValue)
+                    })
+                    .OrderBy(f => f.Folder == "OTHER" ? 1 : 0)
+                    .ThenBy(f => f.Folder, StringComparer.Ordinal)
+                    .ToList();
+
+                folderBar.IsVisible = false;
+                list.ItemsSource = folders;
+                emptyLabel.IsVisible = folders.Count == 0;
+                emptyLabel.Text = "No parameters.";
+                UpdateWriteButton();
+                return;
+            }
+
+            if (browsing)
+            {
+                var folderKey = currentFolder;
+                q = q.Where(i => i.Folder == folderKey);
+                var title = ParamFolders.TitleOf(folderKey);
+                folderTitle.Text = folderKey + (title.Length > 0 ? " · " + title : "");
+                folderBar.IsVisible = true;
+            }
+            else
+            {
+                folderBar.IsVisible = false;
+            }
+
             var result = q.ToList();
             list.ItemsSource = result;
 
@@ -488,6 +603,31 @@ namespace Xamarin.GCSViews.FieldCheck
             }
 
             UpdateWriteButton();
+        }
+
+        void OpenFolder(string folder)
+        {
+            currentFolder = folder;
+            ApplyFilter();
+            try
+            {
+                list.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
+            }
+            catch
+            {
+            }
+        }
+
+        protected override bool OnBackButtonPressed()
+        {
+            // Android back steps out of a folder before leaving the page
+            if (filter == Filter.All && string.IsNullOrWhiteSpace(search.Text) && currentFolder != null)
+            {
+                currentFolder = null;
+                ApplyFilter();
+                return true;
+            }
+            return base.OnBackButtonPressed();
         }
 
         void UpdateFilterButtons()

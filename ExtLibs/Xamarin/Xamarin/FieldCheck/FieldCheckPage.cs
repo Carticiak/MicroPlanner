@@ -49,6 +49,7 @@ namespace Xamarin.GCSViews.FieldCheck
         readonly Frame armFrame;
         readonly Label armLabel;
         readonly Label armSubLabel;
+        readonly Button recheckButton;
         readonly Label powerHint;
         readonly StackLayout preArmList;
         readonly StackLayout messageList;
@@ -72,9 +73,9 @@ namespace Xamarin.GCSViews.FieldCheck
         DateTime preArmSince = DateTime.MinValue;
         DateTime connectedAt = DateTime.MinValue;
         bool autoCheckSent;
-        string lastPreArmKey = "";
+        string lastPreArmKey = "~";
         string lastMessageKey = "";
-        string lastHealthKey = "";
+        string lastHealthKey = "~";
         readonly DateTime createdAt = DateTime.Now;
 
         public FieldCheckPage()
@@ -126,7 +127,7 @@ namespace Xamarin.GCSViews.FieldCheck
             // ---------- left column: arming + prearm + messages ----------
             armLabel = new Label { Text = "Not connected", FontSize = 24, FontAttributes = FontAttributes.Bold, TextColor = Color.White };
             armSubLabel = new Label { Text = "Plug in the flight controller, pick it above and press Connect.", FontSize = 14, TextColor = Color.FromHex("#E0E0E0") };
-            var recheck = new Button { Text = "Re-check", FontSize = 14, HeightRequest = 44, CornerRadius = 8, BackgroundColor = Color.FromHex("#33000000"), TextColor = Color.White, Padding = new Thickness(12, 0), VerticalOptions = LayoutOptions.Center };
+            var recheck = recheckButton = new Button { Text = "Re-check", FontSize = 14, HeightRequest = 44, CornerRadius = 8, BackgroundColor = Color.FromHex("#33000000"), TextColor = Color.White, Padding = new Thickness(12, 0), VerticalOptions = LayoutOptions.Center };
             recheck.Clicked += (s, e) => RunPreArmChecks(true);
 
             var armGrid = new Grid { ColumnSpacing = 8 };
@@ -149,12 +150,12 @@ namespace Xamarin.GCSViews.FieldCheck
             var left = new StackLayout
             {
                 Spacing = 8,
-                Padding = new Thickness(8, 8, 4, 220),
+                Padding = new Thickness(4, 8, 8, 220),
                 Children =
                 {
                     armFrame,
                     powerHint,
-                    SectionHeader("Why it won't arm (tap for a suggestion)"),
+                    SectionHeader("Why it won't arm"),
                     preArmList,
                     SectionHeader("Messages"),
                     messageList
@@ -169,7 +170,7 @@ namespace Xamarin.GCSViews.FieldCheck
             var middle = new StackLayout
             {
                 Spacing = 6,
-                Padding = new Thickness(4, 8, 4, 220),
+                Padding = new Thickness(8, 8, 4, 220),
                 Children =
                 {
                     new Frame { Padding = 0, CornerRadius = 10, IsClippedToBounds = true, HasShadow = false, BackgroundColor = Color.Black, Content = attitude },
@@ -188,7 +189,7 @@ namespace Xamarin.GCSViews.FieldCheck
             var right = new StackLayout
             {
                 Spacing = 6,
-                Padding = new Thickness(4, 8, 8, 220),
+                Padding = new Thickness(4, 8, 4, 220),
                 Children =
                 {
                     SectionHeader("Sensors"),
@@ -201,12 +202,13 @@ namespace Xamarin.GCSViews.FieldCheck
             };
 
             var columns = new Grid { ColumnSpacing = 0 };
-            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.40, GridUnitType.Star) });
+            // attitude on the left, sensors in the middle, arming status and PreArm failures on the right
             columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.32, GridUnitType.Star) });
-            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.28, GridUnitType.Star) });
-            columns.Children.Add(new ScrollView { Content = left }, 0, 0);
-            columns.Children.Add(new ScrollView { Content = middle }, 1, 0);
-            columns.Children.Add(new ScrollView { Content = right }, 2, 0);
+            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.26, GridUnitType.Star) });
+            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.42, GridUnitType.Star) });
+            columns.Children.Add(new ScrollView { Content = middle }, 0, 0);
+            columns.Children.Add(new ScrollView { Content = right }, 1, 0);
+            columns.Children.Add(new ScrollView { Content = left }, 2, 0);
 
             card = new SuggestionCard();
 
@@ -493,6 +495,8 @@ namespace Xamarin.GCSViews.FieldCheck
             connectButton.Text = connecting ? "Connecting…" : connected ? "Disconnect" : "Connect";
             connectButton.BackgroundColor = connected ? Bad : Good;
             portPicker.IsEnabled = !connected && !connecting;
+            recheckButton.IsEnabled = connected;
+            recheckButton.Opacity = connected ? 1 : 0.4;
 
             if (!connected)
             {
@@ -604,9 +608,25 @@ namespace Xamarin.GCSViews.FieldCheck
                 armSubLabel.Text = sub;
         }
 
+        static List<string> VehicleParamNames()
+        {
+            try
+            {
+                var param = MainV2.comPort?.MAV?.param;
+                if (param != null && param.Count > 0)
+                    return param.Keys.ToList();
+            }
+            catch
+            {
+            }
+            return new List<string>();
+        }
+
         void UpdatePreArmList(List<string> preArm)
         {
-            var key = string.Join("\n", preArm);
+            var available = VehicleParamNames();
+            // include the parameter count so rows gain their suggestions once parameters finish loading
+            var key = available.Count + "\n" + string.Join("\n", preArm);
             if (key == lastPreArmKey)
                 return;
             lastPreArmKey = key;
@@ -622,23 +642,30 @@ namespace Xamarin.GCSViews.FieldCheck
             foreach (var msg in preArm)
             {
                 var suggestion = PreArmSuggestions.Suggest(msg);
+                // only offer a suggestion when there's a parameter on this plane that can be changed
+                var changeable = PreArmSuggestions.ChangeableParams(suggestion, available).Count > 0;
 
                 var text = new Label { Text = msg, FontSize = 17, TextColor = Color.White, FontAttributes = FontAttributes.Bold };
-                var hint = new Label { Text = (suggestion.IsKnown ? "💡 " : "") + suggestion.Title, FontSize = 13, TextColor = Color.FromHex("#FFCDD2") };
+                var content = new StackLayout { Spacing = 2, Children = { text } };
+                if (changeable)
+                    content.Children.Add(new Label { Text = "💡 " + suggestion.Title + " · tap for a suggestion", FontSize = 13, TextColor = Color.FromHex("#FFCDD2") });
 
                 var row = new Frame
                 {
                     BackgroundColor = Color.FromHex("#4A1F1F"),
-                    BorderColor = Bad,
+                    BorderColor = changeable ? Color.FromHex("#FFC107") : Bad,
                     CornerRadius = 8,
                     Padding = new Thickness(10, 8),
                     HasShadow = false,
-                    Content = new StackLayout { Spacing = 2, Children = { text, hint } }
+                    Content = content
                 };
 
-                var tap = new TapGestureRecognizer();
-                tap.Tapped += (s, e) => SuggestionCard.Show(suggestion);
-                row.GestureRecognizers.Add(tap);
+                if (changeable)
+                {
+                    var tap = new TapGestureRecognizer();
+                    tap.Tapped += (s, e) => SuggestionCard.Show(suggestion);
+                    row.GestureRecognizers.Add(tap);
+                }
 
                 preArmList.Children.Add(row);
             }
@@ -836,6 +863,7 @@ namespace Xamarin.GCSViews.FieldCheck
             {
                 lastHealthKey = "";
                 healthList.Children.Clear();
+                healthList.Children.Add(DimText("Connect to see sensor health."));
             }
 
             attitude.Update(0, 0, 0, false);

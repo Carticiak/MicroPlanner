@@ -21,6 +21,11 @@ namespace Xamarin.GCSViews.FieldCheck
         public List<string> Params { get; set; } = new List<string>();
 
         public bool IsKnown { get; set; }
+
+        /// <summary>
+        /// False for failures that need waiting or a physical fix rather than a parameter change.
+        /// </summary>
+        public bool Actionable { get; set; } = true;
     }
 
     public static class PreArmSuggestions
@@ -31,6 +36,7 @@ namespace Xamarin.GCSViews.FieldCheck
             public string Title;
             public string Advice;
             public string[] Params;
+            public bool Actionable = true;
         }
 
         static Rule R(string pattern, string title, string advice, params string[] parameters)
@@ -44,11 +50,21 @@ namespace Xamarin.GCSViews.FieldCheck
             };
         }
 
+        /// <summary>
+        /// A rule for a failure that needs waiting or a physical fix: listed, but no suggestion is offered.
+        /// </summary>
+        static Rule W(string pattern, string title, string advice, params string[] parameters)
+        {
+            var r = R(pattern, title, advice, parameters);
+            r.Actionable = false;
+            return r;
+        }
+
         // Order matters: the first matching rule wins, so specific patterns come before general ones.
         static readonly Rule[] Rules =
         {
             // ---- power / USB-only ----
-            R(@"board \(?[\d.]+v\)? out of range|board voltage|vbus|vservo",
+            W(@"board \(?[\d.]+v\)? out of range|board voltage|vbus|vservo",
                 "Board voltage out of range",
                 "The flight controller's supply voltage is outside its allowed range. On USB power alone this is common; plug in the flight battery and check the BEC/power module output.",
                 "BRD_VBUS_MIN", "BRD_VSERVO_MIN"),
@@ -94,15 +110,15 @@ namespace Xamarin.GCSViews.FieldCheck
                 "Accelerometer not calibrated",
                 "Run the accelerometer calibration (Setup > Mandatory Hardware > Accel Calibration), then 'Calibrate Level' with the plane at its flying attitude.",
                 "INS_ACCOFFS_*", "INS_ACCSCAL_*", "AHRS_TRIM_*"),
-            R(@"accels? inconsistent",
+            W(@"accels? inconsistent",
                 "Accelerometers disagree",
                 "The IMUs disagree. Let the board warm up for a minute and keep it still; if it persists, recalibrate the accelerometers.",
                 "INS_ACCOFFS_*", "INS_ACC2OFFS_*", "INS_USE*"),
-            R(@"gyros? inconsistent|gyros? (still )?settling|gyro.*not healthy|gyros? not healthy",
+            W(@"gyros? inconsistent|gyros? (still )?settling|gyro.*not healthy|gyros? not healthy",
                 "Gyros not ready",
                 "Keep the plane completely still and reboot so the gyros can calibrate at startup. Vibration or moving it during boot causes this.",
                 "INS_GYR_CAL", "INS_GYROFFS_*", "INS_USE*"),
-            R(@"ahrs.*(waiting|not started|initiali)|ekf\d? .*(waiting|initiali|not started)|need position estimate|position estimate",
+            W(@"ahrs.*(waiting|not started|initiali)|ekf\d? .*(waiting|initiali|not started)|need position estimate|position estimate",
                 "AHRS still starting",
                 "The attitude/position estimator hasn't finished starting. Wait 30-60 seconds with the plane still and the GPS outside with a clear view of the sky.",
                 "AHRS_EKF_TYPE", "EK3_*", "AHRS_GPS_USE"),
@@ -120,15 +136,15 @@ namespace Xamarin.GCSViews.FieldCheck
                 "GPS not found",
                 "No GPS is detected. Check the cable and which serial port it's on (that port's protocol must be GPS), the baud rate, and that the GPS is powered (often not on USB power alone).",
                 "GPS_TYPE", "GPS1_TYPE", "GPS_AUTO_CONFIG", "SERIAL*_PROTOCOL", "SERIAL*_BAUD"),
-            R(@"need (3d|position)? ?fix|bad fix|gps.*no fix|waiting for (3d )?fix",
+            W(@"need (3d|position)? ?fix|bad fix|gps.*no fix|waiting for (3d )?fix",
                 "No GPS fix",
                 "Wait for a 3D fix outdoors with a clear view of the sky. Cold starts can take a few minutes; check the satellite count below.",
                 "GPS_TYPE", "GPS1_TYPE", "GPS_GNSS_MODE", "GPS1_GNSS_MODE"),
-            R(@"hdop|gps.*accuracy|bad gps position|gps.*(position|horiz).*(bad|poor)|gps.*vert",
+            W(@"hdop|gps.*accuracy|bad gps position|gps.*(position|horiz).*(bad|poor)|gps.*vert",
                 "GPS accuracy too low",
                 "The GPS position isn't accurate enough yet. Wait longer with a clear sky view and keep the GPS away from the video transmitter and other noise.",
                 "GPS_GNSS_MODE", "GPS1_GNSS_MODE", "GPS_HDOP_GOOD"),
-            R(@"gpss? (differ|inconsistent)|gps (blending|positions differ)",
+            W(@"gpss? (differ|inconsistent)|gps (blending|positions differ)",
                 "GPS units disagree",
                 "Two GPS units report different positions. Wait for both to settle, or check the second GPS setup.",
                 "GPS_AUTO_SWITCH", "GPS2_TYPE", "GPS_TYPE2"),
@@ -138,13 +154,13 @@ namespace Xamarin.GCSViews.FieldCheck
                 "Airspeed sensor not responding",
                 "The airspeed sensor isn't responding. Check its cable and type/bus settings. Many sensors run off the 5V rail and are unpowered on USB alone, so plug in the flight battery first.",
                 "ARSPD_TYPE", "ARSPD_BUS", "ARSPD_USE", "ARSPD_PIN"),
-            R(@"airspeed.*calibrat",
+            W(@"airspeed.*calibrat",
                 "Airspeed calibration",
                 "Airspeed zeroes at boot. Shield the pitot tube from wind (cover it loosely) and reboot, or run the preflight calibration with it covered.",
                 "ARSPD_SKIP_CAL", "ARSPD_AUTOCAL", "ARSPD_RATIO"),
 
             // ---- baro ----
-            R(@"baro.*(not healthy|unhealthy)|baro.*inconsistent|barometer",
+            W(@"baro.*(not healthy|unhealthy)|baro.*inconsistent|barometer",
                 "Barometer problem",
                 "A barometer is unhealthy or two disagree. Shield the board from wind and direct sun, let it warm up, and reboot.",
                 "BARO_PRIMARY", "BARO_EXT_BUS", "BARO_OPTION"),
@@ -186,10 +202,10 @@ namespace Xamarin.GCSViews.FieldCheck
                 "Geofence",
                 "The geofence check failed. Check the fence settings, or wait for a GPS fix if the fence needs one.",
                 "FENCE_*"),
-            R(@"internal errors?",
+            W(@"internal errors?",
                 "Internal error",
                 "The firmware reported an internal error. Reboot the flight controller; if it returns, note the error code and check the ArduPilot forum or update firmware."),
-            R(@"mode not armable|not armable in|can't arm in|in this mode",
+            W(@"mode not armable|not armable in|can't arm in|in this mode",
                 "Flight mode",
                 "Arming isn't allowed in the current flight mode. Switch to MANUAL, FBWA or another armable mode.",
                 "FLTMODE*", "FLTMODE_CH", "INITIAL_MODE"),
@@ -247,7 +263,8 @@ namespace Xamarin.GCSViews.FieldCheck
                     Title = rule.Title,
                     Advice = rule.Advice,
                     Params = named.Concat(rule.Params).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-                    IsKnown = true
+                    IsKnown = true,
+                    Actionable = rule.Actionable
                 };
             }
 
@@ -261,6 +278,18 @@ namespace Xamarin.GCSViews.FieldCheck
                 Params = named,
                 IsKnown = false
             };
+        }
+
+        /// <summary>
+        /// The related parameters the user can actually change on this vehicle. Empty means "no suggestion":
+        /// the failure needs waiting or a physical fix, or none of its parameters exist (or aren't loaded yet).
+        /// </summary>
+        public static List<string> ChangeableParams(PreArmSuggestion suggestion, IEnumerable<string> available)
+        {
+            var avail = available?.ToList();
+            if (suggestion == null || !suggestion.Actionable || avail == null || avail.Count == 0)
+                return new List<string>();
+            return ResolveParams(suggestion.Params, avail);
         }
 
         /// <summary>
