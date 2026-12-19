@@ -308,6 +308,7 @@ namespace Xamarin.GCSViews.FieldCheck
         {
             base.OnAppearing();
             visible = true;
+            NativeDialogs.ScreenAppeared();
             LoadIfChanged();
 
             // pick up parameters that are still downloading, and connects/disconnects
@@ -342,6 +343,7 @@ namespace Xamarin.GCSViews.FieldCheck
         protected override void OnDisappearing()
         {
             visible = false;
+            NativeDialogs.ScreenDisappeared();
             base.OnDisappearing();
         }
 
